@@ -166,6 +166,11 @@ export const createIframeAlignAttributor = (QuillConstructor: any): AttributorCl
   }
 }
 
+// Safari sets complete to true before the image is really loaded.
+// naturalWidth stays 0 until then, so check both.
+// https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-complete
+const isImageLoaded = (image: HTMLImageElement): boolean => image.complete && !!image.naturalWidth;
+
 /**
  * Creates a custom Quill Attributor class for handling image alignment within a span wrapper.
  * 
@@ -194,6 +199,9 @@ export const createIframeAlignAttributor = (QuillConstructor: any): AttributorCl
 export const createImageAlignAttributor = (QuillConstructor: any): AttributorClass => {
   const parchment = QuillConstructor.import('parchment') as any;
   const { ClassAttributor, Scope } = parchment;
+
+  // value runs on every format read, so wait for each image only once.
+  const pendingImages = new WeakSet<HTMLImageElement>();
 
   return class ImageAlignAttributor extends ClassAttributor {
     static tagName = 'SPAN';
@@ -319,7 +327,7 @@ export const createImageAlignAttributor = (QuillConstructor: any): AttributorCla
      *
      * This method attempts to find an `<img>` element within the provided node, then extracts its alignment,
      * title, and width attributes. If the width attribute is missing or invalid, it tries to determine the width
-     * either immediately (if the image is loaded) or by setting an `onload` handler. The method returns an object
+     * either immediately (if the image is loaded) or by waiting for its load event. The method returns an object
      * containing the alignment, title, width, a `contenteditable` flag, and a boolean string indicating if the width
      * is specified as a percentage.
      *
@@ -336,12 +344,25 @@ export const createImageAlignAttributor = (QuillConstructor: any): AttributorCla
       let width: string = imageElement.getAttribute('width') || '';
       // attempt to get width if missing or image not loaded
       if (!parseFloat(width)) {
-        if (imageElement.complete) {
+        if (isImageLoaded(imageElement)) {
           width = this.getImageWidth(imageElement);
-        } else {
-          imageElement.onload = (event) => {
-            width = this.getImageWidth(event.target as HTMLImageElement);
-          }
+        } else if (!pendingImages.has(imageElement)) {
+          pendingImages.add(imageElement);
+          // Do not write onload: that would drop a handler set elsewhere.
+          const onLoad = () => {
+            cleanup();
+            this.getImageWidth(imageElement);
+          };
+          const onError = () => {
+            cleanup();
+          };
+          const cleanup = () => {
+            pendingImages.delete(imageElement);
+            imageElement.removeEventListener('load', onLoad);
+            imageElement.removeEventListener('error', onError);
+          };
+          imageElement.addEventListener('load', onLoad);
+          imageElement.addEventListener('error', onError);
         }
       }
       const value = {
