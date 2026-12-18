@@ -227,6 +227,14 @@ export const createImageAlignAttributor = (QuillConstructor: any): AttributorCla
       }
       if (node instanceof HTMLSpanElement && value) {
         let imageElement = node.querySelector('img') as HTMLImageElement;
+        // Quill merges and empties nested span wrappers, so the wrapper can have
+        // no image. Parchment skips the attributor when add returns false.
+        if (!(imageElement instanceof HTMLImageElement)) {
+          if (this.debug) {
+            console.debug('ImageAlignAttributor.add - span has no image, skipping alignment');
+          }
+          return false;
+        }
         if (typeof value === 'object' && value.align) {
           super.add(node, value.align);
           node.setAttribute('contenteditable', 'false');
